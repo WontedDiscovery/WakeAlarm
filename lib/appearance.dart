@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+
+import 'core.dart';
+
+// 介面自訂：字體與文字大小。字體用 iOS 內建的，不需要另外下載或加套件。
+
+class FontOption {
+  const FontOption(this.id, this.label, this.family);
+  final String id;
+  final String label;
+  final String? family; // null = 系統預設
+}
+
+// 內建字體的名稱在不同 iOS 版本不一定都有；沒有的話會自動退回預設字體，
+// 所以每個選項的名稱都用它自己的字體顯示，看起來跟預設一樣就代表這支手機沒有。
+const kFontOptions = [
+  FontOption('default', '系統預設', null),
+  FontOption('heiti', '黑體', 'Heiti TC'),
+  FontOption('songti', '宋體', 'Songti TC'),
+  FontOption('kaiti', '楷體', 'Kaiti TC'),
+  FontOption('yuanti', '圓體', 'Yuanti TC'),
+  FontOption('hannotate', '手札體', 'Hannotate TC'),
+  FontOption('georgia', 'Georgia（襯線）', 'Georgia'),
+  FontOption('palatino', 'Palatino（襯線）', 'Palatino'),
+  FontOption('avenir', 'Avenir Next（圓潤）', 'Avenir Next'),
+  FontOption('menlo', 'Menlo（等寬）', 'Menlo'),
+  FontOption('typewriter', 'American Typewriter（打字機）', 'American Typewriter'),
+  FontOption('markerfelt', 'Marker Felt（手寫）', 'Marker Felt'),
+  FontOption('chalkboard', 'Chalkboard SE（粉筆）', 'Chalkboard SE'),
+  FontOption('noteworthy', 'Noteworthy（手寫）', 'Noteworthy'),
+];
+
+// 英文字體沒有中文字時，中文改用蘋方
+const kFontFallback = ['PingFang TC'];
+
+class AppearanceChoice {
+  const AppearanceChoice(this.fontId, this.textScale);
+  final String fontId;
+  final double textScale;
+
+  FontOption get font => kFontOptions.firstWhere((o) => o.id == fontId, orElse: () => kFontOptions.first);
+}
+
+final appAppearance = ValueNotifier<AppearanceChoice>(const AppearanceChoice('default', 1.0));
+
+const kMinTextScale = 0.85;
+const kMaxTextScale = 1.3;
+
+Future<void> loadAppearance(Store store) async {
+  final scale = store.prefs.getDouble('textScale') ?? 1.0;
+  appAppearance.value = AppearanceChoice(
+    store.prefs.getString('fontId') ?? 'default',
+    scale.clamp(kMinTextScale, kMaxTextScale).toDouble(),
+  );
+}
+
+Future<void> setFont(Store store, String id) async {
+  await store.prefs.setString('fontId', id);
+  appAppearance.value = AppearanceChoice(id, appAppearance.value.textScale);
+}
+
+// 拖動時只更新畫面，放開才存檔
+void previewTextScale(double v) {
+  appAppearance.value = AppearanceChoice(appAppearance.value.fontId, v);
+}
+
+Future<void> saveTextScale(Store store) async {
+  await store.prefs.setDouble('textScale', appAppearance.value.textScale);
+}
+
+Future<void> resetAppearance(Store store) async {
+  await store.prefs.remove('fontId');
+  await store.prefs.remove('textScale');
+  appAppearance.value = const AppearanceChoice('default', 1.0);
+}
+
+// 放在「主題與深色模式」頁面裡的區塊
+class AppearanceSection extends StatelessWidget {
+  const AppearanceSection({super.key, required this.store});
+  final Store store;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return ValueListenableBuilder<AppearanceChoice>(
+      valueListenable: appAppearance,
+      builder: (context, look, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text('字體與文字大小', style: text.titleSmall),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('醒動鬧鐘　07:30', style: text.titleLarge),
+                  const SizedBox(height: 4),
+                  Text('早安，今天也要準時起床。\nThe quick brown fox 0123456789', style: text.bodyMedium),
+                ],
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              const SizedBox(width: 12),
+              const Icon(Icons.text_decrease),
+              Expanded(
+                child: Slider(
+                  value: look.textScale,
+                  min: kMinTextScale,
+                  max: kMaxTextScale,
+                  divisions: 9,
+                  label: '${(look.textScale * 100).round()}%',
+                  onChanged: previewTextScale,
+                  onChangeEnd: (_) => saveTextScale(store),
+                ),
+              ),
+              const Icon(Icons.text_increase),
+              const SizedBox(width: 12),
+            ],
+          ),
+          for (final o in kFontOptions)
+            ListTile(
+              dense: true,
+              title: Text(
+                o.label,
+                style: TextStyle(fontFamily: o.family, fontFamilyFallback: o.family == null ? null : kFontFallback),
+              ),
+              trailing: o.id == look.fontId ? const Icon(Icons.check_circle) : null,
+              onTap: () => setFont(store, o.id),
+            ),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.restart_alt),
+            title: const Text('還原字體與大小'),
+            onTap: () => resetAppearance(store),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              '用的是 iOS 內建字體。如果某個字體選了沒變化，代表這支手機沒有它。底部的分頁列是系統元件，不會跟著換字體。',
+              style: text.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
