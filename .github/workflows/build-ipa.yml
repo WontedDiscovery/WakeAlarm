@@ -109,6 +109,10 @@ jobs:
               s = "platform :ios, '15.5'\n" + s
           if "use_frameworks!" not in s:
               s = s.replace("platform :ios, '15.5'", "platform :ios, '15.5'\nuse_frameworks! :linkage => :static", 1)
+          # Xcode 26 對 Pods 的每個 target 都會檢查簽名設定；我們本來就是未簽名 IPA，一律關掉
+          hook = "flutter_additional_ios_build_settings(target)"
+          if hook in s and "CODE_SIGNING_ALLOWED" not in s:
+              s = s.replace(hook, hook + "\n    target.build_configurations.each do |config|\n      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'\n      config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'\n      config.build_settings['CODE_SIGN_IDENTITY'] = ''\n    end", 1)
           open(p, "w", encoding="utf-8").write(s)
           print(s)
           PY
@@ -206,6 +210,10 @@ jobs:
           target.build_configurations.each do |config|
             config.build_settings['ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES'] =
               'AppIconBlue AppIconGreen AppIconPurple AppIconPink'
+            # 未簽名 IPA：不要求開發團隊
+            config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+            config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
+            config.build_settings['CODE_SIGN_IDENTITY'] = ''
           end
           project.save
           puts '已設定替代圖示'
@@ -215,7 +223,14 @@ jobs:
         run: flutter pub get
 
       - name: 建置 iOS（不簽名）
-        run: flutter build ios --release --no-codesign
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign -v 2>&1 | tee build.log || {
+            echo "::group::真正的錯誤訊息"
+            grep -nE "error:|Error \(Xcode\)|Signing for|requires a development team|BUILD FAILED" build.log | head -60
+            echo "::endgroup::"
+            exit 1
+          }
 
       - name: 打包成 .ipa
         run: |
