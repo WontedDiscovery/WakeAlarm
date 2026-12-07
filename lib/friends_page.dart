@@ -45,6 +45,7 @@ class _FriendsPageState extends State<FriendsPage> {
   List<Friend> _friends = [];
   int _cheers = 0;
   bool _loading = true;
+  bool _needVerify = false; // Email 還沒驗證
   String? _error;
 
   @override
@@ -80,6 +81,18 @@ class _FriendsPageState extends State<FriendsPage> {
     }
     if (!silent && mounted) setState(() => _loading = true);
     try {
+      if (!await _cloud.ensureVerified()) {
+        if (mounted) {
+          setState(() {
+            _me = null;
+            _friends = [];
+            _needVerify = true;
+            _loading = false;
+            _error = null;
+          });
+        }
+        return;
+      }
       var me = await _cloud.loadMe();
       if (me == null) {
         if (!mounted) return;
@@ -102,6 +115,7 @@ class _FriendsPageState extends State<FriendsPage> {
         _friends = friends;
         _cheers = cheers;
         _loading = false;
+        _needVerify = false;
         _error = null;
       });
     } on CloudException catch (e) {
@@ -337,6 +351,32 @@ class _FriendsPageState extends State<FriendsPage> {
                 }),
                 child: const Text('先匿名使用'),
               ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_needVerify) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '請先驗證 Email\n\n我們寄了一封驗證信到\n${_cloud.email ?? ''}\n點信裡的連結後，回來按「我已驗證」。',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: () => _load(), child: const Text('我已驗證')),
+              TextButton(
+                onPressed: () => _run(() async {
+                  await _cloud.sendVerification();
+                  return '已重新寄出驗證信（也看一下垃圾信件匣）';
+                }),
+                child: const Text('重新寄送驗證信'),
+              ),
+              TextButton(onPressed: _openAccount, child: const Text('登出或換帳號')),
             ],
           ),
         ),
