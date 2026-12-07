@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_icon.dart';
+import 'appearance.dart';
 import 'cloud.dart';
 import 'friends_page.dart';
 import 'liquid_glass.dart';
@@ -21,14 +22,30 @@ Future<void> main() async {
   final store = Store(prefs);
   await migrateResults(store);
   await loadTheme(store); // 讀取上次選的主題與深色模式
-  runApp(ValueListenableBuilder<ThemeChoice>(
-    valueListenable: appThemeChoice,
-    builder: (context, choice, _) => MaterialApp(
-      title: '醒動鬧鐘',
-      theme: buildTheme(choice.preset, Brightness.light),
-      darkTheme: buildTheme(choice.preset, Brightness.dark),
-      themeMode: choice.mode,
-      home: RootTabs(store: store, alarmPage: HomePage(store: store)),
+  await loadAppearance(store); // 讀取上次選的字體與文字大小
+  runApp(ValueListenableBuilder<AppearanceChoice>(
+    valueListenable: appAppearance,
+    builder: (context, look, _) => ValueListenableBuilder<ThemeChoice>(
+      valueListenable: appThemeChoice,
+      builder: (context, choice, _) {
+        final family = look.font.family;
+        final fallback = family == null ? null : kFontFallback;
+        return MaterialApp(
+          title: '醒動鬧鐘',
+          theme: buildTheme(choice.preset, Brightness.light, fontFamily: family, fontFamilyFallback: fallback),
+          darkTheme: buildTheme(choice.preset, Brightness.dark, fontFamily: family, fontFamilyFallback: fallback),
+          themeMode: choice.mode,
+          // 文字大小：在系統「文字大小」設定的基礎上再乘上自己選的倍率
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            return MediaQuery(
+              data: mq.copyWith(textScaler: TextScaler.linear(look.textScale * mq.textScaler.scale(1.0))),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: RootTabs(store: store, alarmPage: HomePage(store: store)),
+        );
+      },
     ),
   ));
 }
@@ -298,7 +315,7 @@ class ThemePage extends StatelessWidget {
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
         flexibleSpace: appBarHeader(context),
-        title: const Text('主題與深色模式'),
+        title: const Text('外觀與字體'),
       ),
       body: ThemedBackdrop(
         child: ValueListenableBuilder<ThemeChoice>(
@@ -312,6 +329,8 @@ class ThemePage extends StatelessWidget {
                 value: isDark,
                 onChanged: (v) => setDarkMode(store, v),
               ),
+              const Divider(),
+              AppearanceSection(store: store),
               const Divider(),
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
