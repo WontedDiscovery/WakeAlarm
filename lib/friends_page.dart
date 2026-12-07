@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'account_page.dart';
-import 'chat_page.dart';
 import 'cloud.dart';
 import 'core.dart';
 import 'liquid_glass.dart';
@@ -376,14 +375,6 @@ class _FriendsPageState extends State<FriendsPage> {
         ),
       ),
     );
-  }
-
-  Future<void> _openChat(String uid, String nick) async {
-    final blocked = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
-      builder: (_) => ChatPage(store: widget.store, friendUid: uid, friendNick: nick),
-    ));
-    if (blocked == true) _snack('已封鎖 $nick');
-    await _load(silent: true);
   }
 
   Future<void> _friendMenu(String uid, String nick) {
@@ -778,12 +769,6 @@ class _FriendsPageState extends State<FriendsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(streakText, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            if (!r.isMe)
-              IconButton(
-                tooltip: '聊天',
-                icon: const Icon(Icons.chat_bubble_outline),
-                onPressed: () => _openChat(r.uid, r.nick),
-              ),
             if (!r.isMe)
               IconButton(
                 tooltip: r.allowCheer ? '加油' : '對方沒有開放加油',
