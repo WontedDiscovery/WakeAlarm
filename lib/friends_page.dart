@@ -4,11 +4,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'account_page.dart';
+import 'chat_page.dart';
 import 'cloud.dart';
 import 'core.dart';
 import 'liquid_glass.dart';
 import 'share_card.dart' show doneTodayOf;
 import 'themes.dart';
+
+const _avatarEmojis = [
+  '⏰', '😴', '🌅', '☀️', '💪', '🏃', '🧘', '☕',
+  '🐱', '🐶', '🐰', '🐻', '🐼', '🐸', '🦊', '🐧',
+  '🌱', '🔥', '⭐', '🌈', '🍀', '🎧', '📚', '🚀',
+];
+const _avatarColors = [
+  Color(0xFFFFCDD2), Color(0xFFFFE0B2), Color(0xFFFFF59D), Color(0xFFC8E6C9),
+  Color(0xFFB2EBF2), Color(0xFFBBDEFB), Color(0xFFD1C4E9), Color(0xFFF8BBD0),
+];
+
+Widget _avatarView(String emoji, int bg, {double radius = 20}) => CircleAvatar(
+      radius: radius,
+      backgroundColor: _avatarColors[bg.clamp(0, _avatarColors.length - 1)],
+      child: Text(emoji, style: TextStyle(fontSize: radius)),
+    );
 
 // 排行榜上的一列（我自己 + 好友）
 class _Row {
@@ -19,6 +36,8 @@ class _Row {
     required this.todayOk,
     required this.isMe,
     required this.allowCheer,
+    required this.avatar,
+    required this.avatarBg,
   });
   final String uid;
   final String nick;
@@ -26,6 +45,8 @@ class _Row {
   final bool todayOk;
   final bool isMe;
   final bool allowCheer;
+  final String avatar;
+  final int avatarBg;
 }
 
 class FriendsPage extends StatefulWidget {
@@ -215,6 +236,81 @@ class _FriendsPageState extends State<FriendsPage> {
     });
   }
 
+  Future<void> _pickAvatar() async {
+    final me = _me;
+    if (me == null) return;
+    var emoji = me.avatar;
+    var bg = me.avatarBg.clamp(0, _avatarColors.length - 1);
+    final save = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _avatarView(emoji, bg, radius: 40),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final e in _avatarEmojis)
+                      GestureDetector(
+                        onTap: () => setSheet(() => emoji = e),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              width: 2,
+                              color: e == emoji ? Theme.of(ctx).colorScheme.primary : Colors.transparent,
+                            ),
+                          ),
+                          child: Text(e, style: const TextStyle(fontSize: 26)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  children: [
+                    for (var i = 0; i < _avatarColors.length; i++)
+                      GestureDetector(
+                        onTap: () => setSheet(() => bg = i),
+                        child: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: _avatarColors[i],
+                          child: i == bg ? const Icon(Icons.check, size: 18, color: Colors.black87) : null,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('儲存')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (save == true) {
+      await _run(() async {
+        await _cloud.setAvatar(me, emoji, bg);
+        return '頭像已更新';
+      });
+    }
+  }
+
   Future<void> _openSettings() async {
     final me = _me;
     if (me == null) return;
@@ -228,12 +324,28 @@ class _FriendsPageState extends State<FriendsPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
+                leading: const Icon(Icons.face),
+                title: const Text('頭像'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAvatar();
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.badge_outlined),
                 title: const Text('暱稱'),
                 subtitle: Text(me.nickname),
                 onTap: () {
                   Navigator.pop(ctx);
                   _changeNick();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.block),
+                title: const Text('封鎖名單'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openBlocks();
                 },
               ),
               SwitchListTile(
@@ -261,6 +373,104 @@ class _FriendsPageState extends State<FriendsPage> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openChat(String uid, String nick) async {
+    final blocked = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
+      builder: (_) => ChatPage(store: widget.store, friendUid: uid, friendNick: nick),
+    ));
+    if (blocked == true) _snack('已封鎖 $nick');
+    await _load(silent: true);
+  }
+
+  Future<void> _friendMenu(String uid, String nick) {
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_remove_outlined),
+              title: const Text('刪除好友'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _confirmRemove(Friend(uid: uid, status: 'friend', nick: nick));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.block),
+              title: const Text('封鎖'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _confirmBlock(uid, nick);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmBlock(String uid, String nick) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('封鎖「$nick」？'),
+        content: const Text('會把對方從好友移除、刪除聊天紀錄，對方也不能再送好友請求給你。可在好友設定的「封鎖名單」解除。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('封鎖')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _run(() async {
+        await _cloud.blockUser(uid, nick);
+        return '已封鎖 $nick';
+      });
+    }
+  }
+
+  Future<void> _openBlocks() async {
+    List<(String, String)> list;
+    try {
+      list = await _cloud.listBlocks();
+    } on CloudException catch (e) {
+      _snack(e.message);
+      return;
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: list.isEmpty
+              ? const Padding(padding: EdgeInsets.all(24), child: Text('封鎖名單是空的'))
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final b in list)
+                      ListTile(
+                        leading: const Icon(Icons.block),
+                        title: Text(b.$2),
+                        trailing: TextButton(
+                          onPressed: () async {
+                            try {
+                              await _cloud.unblock(b.$1);
+                              setSheet(() => list = [for (final x in list) if (x.$1 != b.$1) x]);
+                            } on CloudException catch (e) {
+                              _snack(e.message);
+                            }
+                          },
+                          child: const Text('解除封鎖'),
+                        ),
+                      ),
+                  ],
+                ),
         ),
       ),
     );
@@ -410,6 +620,8 @@ class _FriendsPageState extends State<FriendsPage> {
         todayOk: doneTodayOf(widget.store),
         isMe: true,
         allowCheer: false,
+        avatar: me.avatar,
+        avatarBg: me.avatarBg,
       ),
       for (final f in _friends.where((f) => f.status == 'friend'))
         _Row(
@@ -419,6 +631,8 @@ class _FriendsPageState extends State<FriendsPage> {
           todayOk: f.todayOk,
           isMe: false,
           allowCheer: f.allowCheer,
+          avatar: f.avatar,
+          avatarBg: f.avatarBg,
         ),
     ]..sort((a, b) => (b.streak ?? -1).compareTo(a.streak ?? -1));
 
@@ -435,6 +649,10 @@ class _FriendsPageState extends State<FriendsPage> {
           _card(
             context,
             ListTile(
+              leading: GestureDetector(
+                onTap: _pickAvatar,
+                child: _avatarView(me.avatar, me.avatarBg, radius: 24),
+              ),
               title: const Text('我的好友代碼'),
               subtitle: Text(
                 me.code,
@@ -490,6 +708,11 @@ class _FriendsPageState extends State<FriendsPage> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      IconButton(
+                        tooltip: '封鎖',
+                        icon: const Icon(Icons.block),
+                        onPressed: () => _confirmBlock(f.uid, f.nick),
+                      ),
                       IconButton(
                         tooltip: '拒絕',
                         icon: const Icon(Icons.close),
@@ -547,18 +770,20 @@ class _FriendsPageState extends State<FriendsPage> {
     return _card(
       context,
       ListTile(
-        leading: CircleAvatar(child: Text('$rank')),
-        title: Text(r.isMe ? '${r.nick}（我）' : r.nick),
+        leading: _avatarView(r.avatar, r.avatarBg),
+        title: Text('${rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : '$rank.'} ${r.isMe ? '${r.nick}（我）' : r.nick}'),
         subtitle: Text(r.streak == null ? '' : (r.todayOk ? '今天已完成 ✅' : '今天還沒完成')),
-        onLongPress: r.isMe
-            ? null
-            : () => _confirmRemove(
-                  _friends.firstWhere((f) => f.uid == r.uid, orElse: () => Friend(uid: r.uid, status: 'friend', nick: r.nick)),
-                ),
+        onLongPress: r.isMe ? null : () => _friendMenu(r.uid, r.nick),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(streakText, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (!r.isMe)
+              IconButton(
+                tooltip: '聊天',
+                icon: const Icon(Icons.chat_bubble_outline),
+                onPressed: () => _openChat(r.uid, r.nick),
+              ),
             if (!r.isMe)
               IconButton(
                 tooltip: r.allowCheer ? '加油' : '對方沒有開放加油',
