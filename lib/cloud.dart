@@ -250,6 +250,19 @@ class Cloud {
     await _resetAccountState();
   }
 
+  // 忘記密碼：Firebase 寄出重設連結。Email 不存在時也回報成功，避免被拿來探測誰有註冊
+  Future<void> sendPasswordReset(String mail) async {
+    final e = mail.trim();
+    if (e.isEmpty) throw CloudException('請先在上面輸入 Email');
+    final (c, b) = await _http(
+      'POST',
+      'https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$kFirebaseApiKey',
+      json: {'requestType': 'PASSWORD_RESET', 'email': e},
+    );
+    if (c == 200 || _msgOf(b).contains('EMAIL_NOT_FOUND')) return;
+    throw CloudException(_authMsg(c, b));
+  }
+
   // 登出：只清掉登入狀態，手機上的鬧鐘不受影響；曾登入的帳號仍可從「切換帳號」回去
   Future<void> signOut() async {
     final p = store.prefs;
