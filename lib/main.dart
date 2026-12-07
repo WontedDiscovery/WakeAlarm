@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_icon.dart';
+import 'cloud.dart';
+import 'friends_page.dart';
 import 'liquid_glass.dart';
 import 'core.dart';
 import 'ringing.dart';
@@ -80,6 +82,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('更新鬧鐘時出錯：$e');
     }
+    // 有設定好友功能的話，順便把連續天數同步上去（失敗不影響鬧鐘）
+    if (Cloud.configured) unawaited(Cloud.trySync(widget.store));
     if (!mounted) return;
     setState(() {
       _alarms = widget.store.alarms;
@@ -138,6 +142,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _openShare() async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ShareCardPage(store: widget.store),
+    ));
+  }
+
+  Future<void> _openFriends() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => FriendsPage(store: widget.store),
     ));
   }
 
@@ -205,12 +215,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  next == null ? '目前沒有啟用的鬧鐘' : '下一次響鈴：${_whenText(next)}',
-                  style: text.bodyMedium,
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      next == null ? '目前沒有啟用的鬧鐘' : '下一次響鈴：${_whenText(next)}',
+                      style: text.bodyMedium,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _openFriends,
+                    icon: const Icon(Icons.group),
+                    label: const Text('好友'),
+                  ),
+                ],
               ),
             ),
             Expanded(
