@@ -117,7 +117,67 @@ class Cloud {
     return CloudException('伺服器錯誤 $code $msg');
   }
 
-  // ── 匿名登入 ─────────────────────────────────────
+  // ── 登入 / 帳號 ──────────────────────────────────
+  bool get hasSession => store.prefs.getString('cloud_refresh') != null;
+
+  // null = 匿名帳號
+  String? get email => store.prefs.getString('cloud_email');
+
+  // 這支手機登入過的 Email 帳號（用來「切換帳號」，不存密碼，只存登入憑證）
+  List<Map<String, String>> get savedAccounts {
+    final raw = store.prefs.getString('cloud_accounts');
+    if (raw == null) return [];
+    try {
+      return [
+        for (final e in jsonDecode(raw) as List)
+          {for (final k in (e as Map).entries) '${k.key}': '${k.value}'},
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveAccounts(List<Map<String, String>> list) =>
+      store.prefs.setString('cloud_accounts', jsonEncode(list));
+
+  Future<void> _remember(String email, String uid, String refresh) async {
+    final list = savedAccounts.where((a) => a['uid'] != uid).toList()
+      ..add({'email': email, 'uid': uid, 'refresh': refresh});
+    await _saveAccounts(list);
+  }
+
+  Future<void> _forget(String uid) =>
+      _saveAccounts(savedAccounts.where((a) => a['uid'] != uid).toList());
+
+  String _authMsg(int c, dynamic b) {
+    final m = _msgOf(b);
+    if (m.contains('OPERATION_NOT_ALLOWED')) {
+      return '請先到 Firebase 的 Authentication 開啟這個登入方式（匿名、電子郵件/密碼）';
+    }
+    if (m.contains('EMAIL_EXISTS')) return '這個 Email 已經註冊過了，請改用登入';
+    if (m.contains('INVALID_LOGIN_CREDENTIALS') ||
+        m.contains('INVALID_PASSWORD') ||
+        m.contains('EMAIL_NOT_FOUND')) {
+      return 'Email 或密碼不正確';
+    }
+    if (m.contains('WEAK_PASSWORD')) return '密碼太短，至少 6 個字';
+    if (m.contains('INVALID_EMAIL')) return 'Email 格式不正確';
+    if (m.contains('TOO_MANY_ATTEMPTS')) return '嘗試次數太多，請稍後再試';
+    if (m.contains('CREDENTIAL_TOO_OLD')) return '登入太久了，請登出重新登入後再試';
+    if (m.contains('API key')) return 'API 金鑰不正確，請檢查 cloud_config.dart';
+    return '登入失敗 $c $m';
+  }
+
+  Future<Map> _auth(String endpoint, Map<String, Object?> body) async {
+    final (c, b) = await _http(
+      'POST',
+      'https://identitytoolkit.googleapis.com/v1/accounts:$endpoint?key=$kFirebaseApiKey',
+      json: body,
+    );
+    if (c != 200 || b is! Map) throw CloudException(_authMsg(c, b));
+    return b;
+  }
+
   Future<String> _token() async {
     final p = store.prefs;
     final exp = p.getInt('cloud_exp') ?? 0;
@@ -125,41 +185,134 @@ class Cloud {
     if (cached != null && DateTime.now().millisecondsSinceEpoch < exp - 60000) return cached;
 
     final refresh = p.getString('cloud_refresh');
-    if (refresh == null) {
-      final (sc, sb) = await _http(
-        'POST',
-        'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$kFirebaseApiKey',
-        json: {'returnSecureToken': true},
-      );
-      if (sc != 200 || sb is! Map) {
-        final m = _msgOf(sb);
-        if (m.contains('OPERATION_NOT_ALLOWED')) {
-          throw CloudException('請先到 Firebase 的 Authentication 開啟「匿名」登入');
-        }
-        if (m.contains('API key')) throw CloudException('API 金鑰不正確，請檢查 cloud_config.dart');
-        throw CloudException('登入失敗 $sc $m');
-      }
-      await _saveSession('${sb['idToken']}', '${sb['refreshToken']}', '${sb['localId']}', sb['expiresIn']);
-      return '${sb['idToken']}';
-    }
-
+    if (refresh == null) throw CloudException('尚未登入');
     final (rc, rb) = await _http(
       'POST',
       'https://securetoken.googleapis.com/v1/token?key=$kFirebaseApiKey',
       form: 'grant_type=refresh_token&refresh_token=${Uri.encodeQueryComponent(refresh)}',
     );
-    if (rc != 200 || rb is! Map) throw CloudException('登入失效（${_msgOf(rb)}），請稍後再試');
-    await _saveSession('${rb['id_token']}', '${rb['refresh_token']}', '${rb['user_id']}', rb['expires_in']);
+    if (rc != 200 || rb is! Map) throw CloudException('登入失效（${_msgOf(rb)}），請重新登入');
+    await _saveSession('${rb['id_token']}', '${rb['refresh_token']}', '${rb['user_id']}', rb['expires_in'],
+        email: p.getString('cloud_email'));
     return '${rb['id_token']}';
   }
 
-  Future<void> _saveSession(String id, String refresh, String uid, dynamic expiresIn) async {
+  Future<void> _saveSession(String id, String refresh, String uid, dynamic expiresIn,
+      {required String? email}) async {
     final p = store.prefs;
     final secs = int.tryParse('$expiresIn') ?? 3600;
     await p.setString('cloud_id', id);
     await p.setString('cloud_refresh', refresh);
     await p.setString('cloud_uid', uid);
     await p.setInt('cloud_exp', DateTime.now().millisecondsSinceEpoch + secs * 1000);
+    if (email == null) {
+      await p.remove('cloud_email');
+    } else {
+      await p.setString('cloud_email', email);
+      await _remember(email, uid, refresh);
+    }
+  }
+
+  // 換了帳號：清掉上一個帳號的暱稱與隱私快取
+  Future<void> _resetAccountState() async {
+    final p = store.prefs;
+    await p.remove('cloud_ready');
+    await p.remove('cloud_nick');
+    await p.remove('cloud_join');
+  }
+
+  Future<void> signInAnonymously() async {
+    final b = await _auth('signUp', {'returnSecureToken': true});
+    await _saveSession('${b['idToken']}', '${b['refreshToken']}', '${b['localId']}', b['expiresIn'], email: null);
+    await _resetAccountState();
+  }
+
+  // 註冊。目前是匿名帳號的話，是「綁定 Email」：uid 不變，好友與排行榜都保留
+  Future<void> register(String mail, String password) async {
+    final e = mail.trim();
+    if (hasSession && email == null) {
+      final t = await _token();
+      final u = await _auth('update', {'idToken': t, 'email': e, 'password': password, 'returnSecureToken': true});
+      await _saveSession('${u['idToken']}', '${u['refreshToken']}',
+          '${u['localId'] ?? store.prefs.getString('cloud_uid')}', u['expiresIn'],
+          email: e);
+      return;
+    }
+    final b = await _auth('signUp', {'email': e, 'password': password, 'returnSecureToken': true});
+    await _saveSession('${b['idToken']}', '${b['refreshToken']}', '${b['localId']}', b['expiresIn'], email: e);
+    await _resetAccountState();
+  }
+
+  Future<void> signIn(String mail, String password) async {
+    final e = mail.trim();
+    final b = await _auth('signInWithPassword', {'email': e, 'password': password, 'returnSecureToken': true});
+    await _saveSession('${b['idToken']}', '${b['refreshToken']}', '${b['localId']}', b['expiresIn'], email: e);
+    await _resetAccountState();
+  }
+
+  // 登出：只清掉登入狀態，手機上的鬧鐘不受影響；曾登入的帳號仍可從「切換帳號」回去
+  Future<void> signOut() async {
+    final p = store.prefs;
+    for (final k in ['cloud_id', 'cloud_refresh', 'cloud_uid', 'cloud_exp', 'cloud_email']) {
+      await p.remove(k);
+    }
+    await _resetAccountState();
+  }
+
+  Future<void> switchTo(Map<String, String> acct) async {
+    final p = store.prefs;
+    await p.setString('cloud_refresh', acct['refresh'] ?? '');
+    await p.setString('cloud_uid', acct['uid'] ?? '');
+    await p.setString('cloud_email', acct['email'] ?? '');
+    await p.remove('cloud_id');
+    await p.remove('cloud_exp');
+    await _resetAccountState();
+    try {
+      await _token();
+    } catch (e) {
+      await _forget(acct['uid'] ?? '');
+      await signOut();
+      throw CloudException('這個帳號的登入已失效，請用 Email 和密碼重新登入');
+    }
+  }
+
+  // 刪除帳號：先刪雲端資料（好友關係、加油、好友代碼、個人檔案），再刪登入帳號
+  // Email 帳號需要輸入密碼（順便重新驗證）；本機的鬧鐘不會被刪
+  Future<void> deleteAccount({String? password}) async {
+    final mail = email;
+    if (mail != null) {
+      if (password == null || password.isEmpty) throw CloudException('請輸入密碼');
+      await signIn(mail, password);
+    }
+    final uid = await _uid();
+    final me = await _getDoc('users/$uid');
+    for (final r in await _list('users/$uid/friends')) {
+      await removeFriend(r.$1);
+    }
+    for (final r in await _list('users/$uid/cheers')) {
+      await _delete('users/$uid/cheers/${r.$1}');
+    }
+    final code = me?['friendCode'];
+    if (code is String && code.isNotEmpty) {
+      try {
+        await _delete('friendCodes/$code');
+      } catch (_) {}
+    }
+    if (me != null) await _delete('users/$uid');
+    final t = await _token();
+    final (c, b) = await _http(
+      'POST',
+      'https://identitytoolkit.googleapis.com/v1/accounts:delete?key=$kFirebaseApiKey',
+      json: {'idToken': t},
+    );
+    if (c != 200) {
+      if (_msgOf(b).contains('CREDENTIAL_TOO_OLD')) {
+        throw CloudException('雲端資料已刪除，但登入帳號還在：請登出、重新登入後再刪除一次');
+      }
+      throw CloudException(_authMsg(c, b));
+    }
+    await _forget(uid);
+    await signOut();
   }
 
   Future<String> _uid() async {
