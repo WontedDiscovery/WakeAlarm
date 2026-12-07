@@ -75,12 +75,14 @@ ColorScheme schemeFor(AppThemePreset p, Brightness b) {
 Color _onColor(Color c) =>
     c.computeLuminance() > 0.18 ? const Color(0xFF1A1F3A) : Colors.white;
 
-ThemeData buildTheme(AppThemePreset p, Brightness b) {
+ThemeData buildTheme(AppThemePreset p, Brightness b, {String? fontFamily, List<String>? fontFamilyFallback}) {
   final scheme = schemeFor(p, b);
   final isArt = p.art != null || p.artFile != null;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
     // iOS 26 以上：標題列透明、按鈕改成膠囊形、浮動按鈕圓角放大
     appBarTheme: kLiquidGlass
         ? AppBarTheme(
