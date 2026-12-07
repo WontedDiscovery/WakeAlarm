@@ -1,0 +1,488 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'cloud.dart';
+import 'core.dart';
+import 'liquid_glass.dart';
+import 'share_card.dart' show doneTodayOf;
+import 'themes.dart';
+
+// 排行榜上的一列（我自己 + 好友）
+class _Row {
+  const _Row({
+    required this.uid,
+    required this.nick,
+    required this.streak,
+    required this.todayOk,
+    required this.isMe,
+    required this.allowCheer,
+  });
+  final String uid;
+  final String nick;
+  final int? streak;
+  final bool todayOk;
+  final bool isMe;
+  final bool allowCheer;
+}
+
+class FriendsPage extends StatefulWidget {
+  const FriendsPage({super.key, required this.store});
+  final Store store;
+
+  @override
+  State<FriendsPage> createState() => _FriendsPageState();
+}
+
+class _FriendsPageState extends State<FriendsPage> {
+  late final Cloud _cloud = Cloud(widget.store);
+  final _codeCtrl = TextEditingController();
+  Timer? _timer;
+
+  MyProfile? _me;
+  List<Friend> _friends = [];
+  int _cheers = 0;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Cloud.configured) {
+      _loading = false;
+      return;
+    }
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    try {
+      var me = await _cloud.loadMe();
+      if (me == null) {
+        if (!mounted) return;
+        final nick = await _askNick('設定暱稱');
+        if (nick == null) {
+          if (mounted) setState(() {
+            _loading = false;
+            _error = '需要先設定暱稱才能使用好友功能';
+          });
+          return;
+        }
+        me = await _cloud.createProfile(nick);
+      }
+      await _cloud.syncProfile();
+      final friends = await _cloud.loadFriends();
+      final cheers = await _cloud.cheersToday();
+      if (!mounted) return;
+      setState(() {
+        _me = me;
+        _friends = friends;
+        _cheers = cheers;
+        _loading = false;
+        _error = null;
+      });
+    } on CloudException catch (e) {
+      _fail(e.message, silent);
+    } catch (e) {
+      _fail('發生錯誤：$e', silent);
+    }
+  }
+
+  void _fail(String msg, bool silent) {
+    if (!mounted) return;
+    // 背景更新失敗時，已經有資料就不蓋掉畫面
+    if (silent && _me != null) return;
+    setState(() {
+      _loading = false;
+      _error = msg;
+    });
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  // 執行一個動作，成功顯示訊息、失敗顯示原因，最後重新整理
+  Future<void> _run(Future<String?> Function() job) async {
+    try {
+      final msg = await job();
+      if (msg != null) _snack(msg);
+    } on CloudException catch (e) {
+      _snack(e.message);
+    } catch (e) {
+      _snack('發生錯誤：$e');
+    }
+    await _load(silent: true);
+  }
+
+  Future<String?> _askNick(String title, {String initial = ''}) {
+    final ctrl = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 12,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '好友會看到這個名字'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () {
+              final t = ctrl.text.trim();
+              if (t.isNotEmpty) Navigator.pop(ctx, t);
+            },
+            child: const Text('確定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _sendRequest() async {
+    final code = _codeCtrl.text;
+    if (code.trim().isEmpty) return;
+    FocusScope.of(context).unfocus();
+    await _run(() async {
+      final msg = await _cloud.sendRequest(code);
+      _codeCtrl.clear();
+      return msg;
+    });
+  }
+
+  Future<void> _changeNick() async {
+    final me = _me;
+    if (me == null) return;
+    final nick = await _askNick('修改暱稱', initial: me.nickname);
+    if (nick == null) return;
+    await _run(() async {
+      await _cloud.setNickname(me, nick);
+      return '暱稱已更新';
+    });
+  }
+
+  Future<void> _openSettings() async {
+    final me = _me;
+    if (me == null) return;
+    var join = me.joinLeaderboard;
+    var cheer = me.allowCheer;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.badge_outlined),
+                title: const Text('暱稱'),
+                subtitle: Text(me.nickname),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _changeNick();
+                },
+              ),
+              SwitchListTile(
+                title: const Text('參與好友排行榜'),
+                subtitle: const Text('關閉後，好友看不到你的連續天數'),
+                value: join,
+                onChanged: (v) {
+                  setSheet(() => join = v);
+                  _run(() async {
+                    await _cloud.setPrivacy(me, join: join, cheer: cheer);
+                    return null;
+                  });
+                },
+              ),
+              SwitchListTile(
+                title: const Text('允許好友幫我加油'),
+                value: cheer,
+                onChanged: (v) {
+                  setSheet(() => cheer = v);
+                  _run(() async {
+                    await _cloud.setPrivacy(me, join: join, cheer: cheer);
+                    return null;
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmRemove(Friend f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('刪除好友「${f.nick}」？'),
+        content: const Text('雙方都會從彼此的好友名單中移除。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('刪除')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _run(() async {
+        await _cloud.removeFriend(f.uid);
+        return '已刪除';
+      });
+    }
+  }
+
+  // ── 畫面 ─────────────────────────────────────────
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: kLiquidGlass ? Colors.transparent : scheme.primary,
+        foregroundColor: kLiquidGlass ? scheme.onSurface : scheme.onPrimary,
+        surfaceTintColor: kLiquidGlass ? Colors.transparent : null,
+        elevation: kLiquidGlass ? 0.0 : null,
+        flexibleSpace: appBarHeader(context),
+        title: const Text('好友'),
+        actions: [
+          if (_me != null)
+            IconButton(tooltip: '好友設定', icon: const Icon(Icons.tune), onPressed: _openSettings),
+        ],
+      ),
+      body: ThemedBackdrop(child: _body(context)),
+    );
+  }
+
+  Widget _card(BuildContext context, Widget child) => AdaptiveCard(
+        color: cardColorOf(context),
+        shape: cardShapeOf(context),
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: child,
+      );
+
+  Widget _header(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 2),
+        child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+      );
+
+  Widget _body(BuildContext context) {
+    if (!Cloud.configured) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            '好友功能還沒設定。\n請照 SETUP_FRIENDS.md 建立 Firebase，並把金鑰填進 lib/cloud_config.dart。',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+        ),
+      );
+    }
+    if (_loading && _me == null) return const Center(child: CircularProgressIndicator());
+    final me = _me;
+    if (me == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error ?? '無法載入', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('重試')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final incoming = _friends.where((f) => f.status == 'incoming').toList();
+    final outgoing = _friends.where((f) => f.status == 'outgoing').toList();
+    final rows = <_Row>[
+      _Row(
+        uid: me.uid,
+        nick: me.nickname,
+        streak: widget.store.streak,
+        todayOk: doneTodayOf(widget.store),
+        isMe: true,
+        allowCheer: false,
+      ),
+      for (final f in _friends.where((f) => f.status == 'friend'))
+        _Row(
+          uid: f.uid,
+          nick: f.nick,
+          streak: f.streak,
+          todayOk: f.todayOk,
+          isMe: false,
+          allowCheer: f.allowCheer,
+        ),
+    ]..sort((a, b) => (b.streak ?? -1).compareTo(a.streak ?? -1));
+
+    return RefreshIndicator(
+      onRefresh: () => _load(silent: true),
+      child: ListView(
+        padding: EdgeInsets.only(bottom: 24 + pageBottomInset(context)),
+        children: [
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+          _card(
+            context,
+            ListTile(
+              title: const Text('我的好友代碼'),
+              subtitle: Text(
+                me.code,
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, letterSpacing: 4),
+              ),
+              trailing: IconButton(
+                tooltip: '複製',
+                icon: const Icon(Icons.copy),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: me.code));
+                  _snack('已複製好友代碼');
+                },
+              ),
+            ),
+          ),
+          _card(
+            context,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _codeCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      maxLength: 6,
+                      decoration: const InputDecoration(labelText: '輸入對方的好友代碼', counterText: ''),
+                      onSubmitted: (_) => _sendRequest(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(onPressed: _sendRequest, child: const Text('送出請求')),
+                ],
+              ),
+            ),
+          ),
+          if (_cheers > 0)
+            _card(
+              context,
+              ListTile(
+                leading: const Text('❤️', style: TextStyle(fontSize: 24)),
+                title: Text('今天有 $_cheers 位好友幫你加油'),
+              ),
+            ),
+          if (incoming.isNotEmpty) ...[
+            _header('好友請求'),
+            for (final f in incoming)
+              _card(
+                context,
+                ListTile(
+                  title: Text(f.nick),
+                  subtitle: const Text('想加你為好友'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '拒絕',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => _run(() async {
+                          await _cloud.removeFriend(f.uid);
+                          return '已拒絕';
+                        }),
+                      ),
+                      IconButton(
+                        tooltip: '接受',
+                        icon: const Icon(Icons.check),
+                        onPressed: () => _run(() async {
+                          await _cloud.acceptRequest(f.uid);
+                          return '你們成為好友了';
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+          if (outgoing.isNotEmpty) ...[
+            _header('已送出的請求'),
+            for (final f in outgoing)
+              _card(
+                context,
+                ListTile(
+                  title: Text(f.nick),
+                  subtitle: const Text('等待對方接受'),
+                  trailing: TextButton(
+                    onPressed: () => _run(() async {
+                      await _cloud.removeFriend(f.uid);
+                      return '已取消請求';
+                    }),
+                    child: const Text('取消'),
+                  ),
+                ),
+              ),
+          ],
+          _header('排行榜（連續天數）'),
+          for (var i = 0; i < rows.length; i++) _rankTile(context, i + 1, rows[i]),
+          if (rows.length == 1)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Text('還沒有好友。把你的代碼傳給朋友，或輸入朋友的代碼。'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rankTile(BuildContext context, int rank, _Row r) {
+    final cheered = _cloud.cheeredToday(r.uid);
+    final streakText = r.streak == null ? '未公開' : '${r.streak} 天';
+    return _card(
+      context,
+      ListTile(
+        leading: CircleAvatar(child: Text('$rank')),
+        title: Text(r.isMe ? '${r.nick}（我）' : r.nick),
+        subtitle: Text(r.streak == null ? '' : (r.todayOk ? '今天已完成 ✅' : '今天還沒完成')),
+        onLongPress: r.isMe
+            ? null
+            : () => _confirmRemove(
+                  _friends.firstWhere((f) => f.uid == r.uid, orElse: () => Friend(uid: r.uid, status: 'friend', nick: r.nick)),
+                ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(streakText, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (!r.isMe)
+              IconButton(
+                tooltip: r.allowCheer ? '加油' : '對方沒有開放加油',
+                icon: Icon(cheered ? Icons.favorite : Icons.favorite_border),
+                color: Colors.redAccent,
+                onPressed: (!r.allowCheer || cheered)
+                    ? null
+                    : () => _run(() async {
+                          await _cloud.sendCheer(r.uid);
+                          return '已幫 ${r.nick} 加油 ❤️';
+                        }),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
