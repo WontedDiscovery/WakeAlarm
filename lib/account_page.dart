@@ -65,7 +65,9 @@ class _AccountPageState extends State<AccountPage> {
         final linking = _cloud.hasSession && _cloud.email == null;
         await _cloud.register(_email.text, _pw.text);
         _pw.clear();
-        return linking ? '已綁定 Email，好友與資料都保留' : '註冊成功，已登入';
+        return linking
+            ? '已綁定 Email，並寄出驗證信，驗證後才能繼續使用好友功能'
+            : '註冊成功，已寄出驗證信，驗證後才能使用好友功能';
       });
 
   Future<void> _signIn() async {
