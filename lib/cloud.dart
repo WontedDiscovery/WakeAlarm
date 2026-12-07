@@ -60,14 +60,6 @@ class Friend {
   final int avatarBg;
 }
 
-class ChatMsg {
-  const ChatMsg({required this.id, required this.from, required this.text, required this.ts});
-  final String id;
-  final String from;
-  final String text;
-  final int ts; // 毫秒
-}
-
 const _codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉容易看錯的 I O 0 1
 
 class Cloud {
@@ -636,9 +628,6 @@ class Cloud {
   // 拒絕、取消請求、刪除好友都是這個：兩邊的紀錄一起刪
   Future<void> removeFriend(String fid) async {
     final uid = await _uid();
-    try {
-      await _deleteChat(fid); // 聊天紀錄一起刪（還沒有聊天的話什麼都不會發生）
-    } catch (_) {}
     await _delete('users/$uid/friends/$fid');
     try {
       await _delete('users/$fid/friends/$uid');
@@ -672,51 +661,8 @@ class Cloud {
     return rows.where((r) => r.$2['date'] == today).length;
   }
 
-  // ── 聊天（一對一純文字）────────────────────────────
-  String get myUid => store.prefs.getString('cloud_uid') ?? '';
-
-  String _chatId(String a, String b) => ([a, b]..sort()).join('_');
-
-  // 最新的 60 則，新的在前面
-  Future<List<ChatMsg>> loadMessages(String friendUid) async {
-    final uid = await _uid();
-    final rows = await _list(
-      'chats/${_chatId(uid, friendUid)}/messages',
-      extra: 'pageSize=60&orderBy=ts%20desc',
-    );
-    return [
-      for (final r in rows)
-        ChatMsg(
-          id: r.$1,
-          from: '${r.$2['from'] ?? ''}',
-          text: '${r.$2['text'] ?? ''}',
-          ts: r.$2['ts'] is int ? r.$2['ts'] as int : 0,
-        ),
-    ];
-  }
-
-  Future<void> sendMessage(String friendUid, String text) async {
-    final uid = await _uid();
-    final ts = DateTime.now().millisecondsSinceEpoch;
-    final id = '${ts.toString().padLeft(13, '0')}_$uid'; // 依時間排序
-    try {
-      await _put('chats/${_chatId(uid, friendUid)}/messages/$id', {'from': uid, 'text': text, 'ts': ts});
-    } on CloudException catch (e) {
-      if (e.message.startsWith('沒有權限')) throw CloudException('傳送失敗：你們可能已經不是好友了');
-      rethrow;
-    }
-  }
-
-  Future<void> _deleteChat(String friendUid) async {
-    final uid = await _uid();
-    final base = 'chats/${_chatId(uid, friendUid)}/messages';
-    for (final r in await _list(base)) {
-      await _delete('$base/${r.$1}');
-    }
-  }
-
   // ── 封鎖 ─────────────────────────────────────────
-  // 封鎖 = 移除好友 + 刪聊天 + 記入封鎖名單；對方之後送不出好友請求（規則擋下）
+  // 封鎖 = 移除好友 + 記入封鎖名單；對方之後送不出好友請求（規則擋下）
   Future<void> blockUser(String fid, String nick) async {
     final uid = await _uid();
     await removeFriend(fid);
