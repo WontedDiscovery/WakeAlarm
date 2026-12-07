@@ -80,6 +80,11 @@ class _AccountPageState extends State<AccountPage> {
     });
   }
 
+  Future<void> _forgot() => _do(() async {
+        await _cloud.sendPasswordReset(_email.text);
+        return '如果這個 Email 有註冊，會收到重設密碼的信（也看一下垃圾信件匣）';
+      });
+
   Future<void> _signOut() async {
     if (!await _confirm('登出？', '鬧鐘不受影響。之後可以用 Email 和密碼登入，或從「切換帳號」回來。', '登出')) return;
     await _do(() async {
@@ -182,7 +187,10 @@ class _AccountPageState extends State<AccountPage> {
                     obscureText: true,
                     decoration: const InputDecoration(labelText: '密碼（至少 6 個字）'),
                   ),
-                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(onPressed: _busy ? null : _forgot, child: const Text('忘記密碼？')),
+                  ),
                   Row(
                     children: [
                       Expanded(
