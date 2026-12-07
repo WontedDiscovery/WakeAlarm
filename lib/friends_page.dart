@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'account_page.dart';
 import 'cloud.dart';
 import 'core.dart';
 import 'liquid_glass.dart';
@@ -65,6 +66,18 @@ class _FriendsPageState extends State<FriendsPage> {
   }
 
   Future<void> _load({bool silent = false}) async {
+    if (!_cloud.hasSession) {
+      // 還沒登入：不連網，畫面顯示登入入口
+      if (mounted) {
+        setState(() {
+          _me = null;
+          _friends = [];
+          _loading = false;
+          _error = null;
+        });
+      }
+      return;
+    }
     if (!silent && mounted) setState(() => _loading = true);
     try {
       var me = await _cloud.loadMe();
@@ -150,6 +163,20 @@ class _FriendsPageState extends State<FriendsPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _openAccount() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => AccountPage(store: widget.store),
+    ));
+    if (!mounted) return;
+    setState(() {
+      _me = null;
+      _friends = [];
+      _cheers = 0;
+      _error = null;
+    });
+    await _load();
   }
 
   Future<void> _sendRequest() async {
@@ -258,6 +285,8 @@ class _FriendsPageState extends State<FriendsPage> {
         flexibleSpace: appBarHeader(context),
         title: const Text('好友'),
         actions: [
+          if (Cloud.configured)
+            IconButton(tooltip: '帳號', icon: const Icon(Icons.account_circle_outlined), onPressed: _openAccount),
           if (_me != null)
             IconButton(tooltip: '好友設定', icon: const Icon(Icons.tune), onPressed: _openSettings),
         ],
@@ -287,6 +316,28 @@ class _FriendsPageState extends State<FriendsPage> {
             '好友功能還沒設定。\n請照 SETUP_FRIENDS.md 建立 Firebase，並把金鑰填進 lib/cloud_config.dart。',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyLarge,
+          ),
+        ),
+      );
+    }
+    if (!_cloud.hasSession) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('登入後才能使用好友功能', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _openAccount, child: const Text('登入 / 註冊')),
+              TextButton(
+                onPressed: () => _run(() async {
+                  await _cloud.signInAnonymously();
+                  return null;
+                }),
+                child: const Text('先匿名使用'),
+              ),
+            ],
           ),
         ),
       );
