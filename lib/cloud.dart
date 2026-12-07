@@ -26,12 +26,16 @@ class MyProfile {
     required this.code,
     required this.joinLeaderboard,
     required this.allowCheer,
+    this.avatar = '⏰',
+    this.avatarBg = 0,
   });
   final String uid;
   final String nickname;
   final String code;
   final bool joinLeaderboard;
   final bool allowCheer;
+  final String avatar; // 一個 emoji
+  final int avatarBg; // 底色編號（對照 friends_page.dart 的色盤）
 }
 
 // status：friend 已是好友｜incoming 對方送來的請求｜outgoing 我送出的請求
@@ -43,6 +47,8 @@ class Friend {
     this.streak,
     this.todayOk = false,
     this.allowCheer = true,
+    this.avatar = '⏰',
+    this.avatarBg = 0,
   });
   final String uid;
   final String status;
@@ -50,6 +56,16 @@ class Friend {
   final int? streak; // null = 對方沒有公開（或讀不到）
   final bool todayOk;
   final bool allowCheer;
+  final String avatar;
+  final int avatarBg;
+}
+
+class ChatMsg {
+  const ChatMsg({required this.id, required this.from, required this.text, required this.ts});
+  final String id;
+  final String from;
+  final String text;
+  final int ts; // 毫秒
 }
 
 const _codeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉容易看錯的 I O 0 1
@@ -355,6 +371,9 @@ class Cloud {
           await _delete('friendCodes/$code');
         } catch (_) {}
       }
+      for (final r in await _list('users/$uid/blocks')) {
+        await _delete('users/$uid/blocks/${r.$1}');
+      }
       if (me != null) await _delete('users/$uid');
     }
     final t = await _token();
@@ -447,8 +466,8 @@ class Cloud {
     if (c != 200) throw _err(c, b);
   }
 
-  Future<List<(String, Map<String, Object?>)>> _list(String path) async {
-    final (c, b) = await _fs('GET', path, extra: 'pageSize=300');
+  Future<List<(String, Map<String, Object?>)>> _list(String path, {String extra = 'pageSize=300'}) async {
+    final (c, b) = await _fs('GET', path, extra: extra);
     if (c != 200 || b is! Map) throw _err(c, b);
     final docs = b['documents'];
     if (docs is! List) return [];
@@ -473,8 +492,16 @@ class Cloud {
       code: '${d['friendCode'] ?? ''}',
       joinLeaderboard: d['joinLeaderboard'] != false,
       allowCheer: d['allowCheer'] != false,
+      avatar: _avatarOf(d['avatar']),
+      avatarBg: d['avatarBg'] is int ? d['avatarBg'] as int : 0,
     );
   }
+
+  // 頭像只接受很短的字串（一個 emoji），別人亂寫太長的內容就改回預設
+  String _avatarOf(Object? v) => v is String && v.isNotEmpty && v.length <= 8 ? v : '⏰';
+
+  Future<void> setAvatar(MyProfile me, String emoji, int bg) =>
+      _put('users/${me.uid}', {'avatar': emoji, 'avatarBg': bg}, mask: ['avatar', 'avatarBg']);
 
   String _randomCode() {
     final r = Random.secure();
@@ -559,6 +586,8 @@ class Cloud {
           streak: d['streak'] is int ? d['streak'] as int : null,
           todayOk: d['todayDate'] == today && d['todayOk'] == true,
           allowCheer: d['allowCheer'] != false,
+          avatar: _avatarOf(d['avatar']),
+          avatarBg: d['avatarBg'] is int ? d['avatarBg'] as int : 0,
         );
       } on CloudException {
         return Friend(uid: fid, status: status, nick: nick);
@@ -575,6 +604,9 @@ class Cloud {
     if (target == null) throw CloudException('找不到這個好友代碼');
     final tid = '${target['uid']}';
     if (tid == uid) throw CloudException('這是你自己的代碼');
+    if (await _getDoc('users/$uid/blocks/$tid') != null) {
+      throw CloudException('你已封鎖這個人，請先到好友設定的「封鎖名單」解除封鎖');
+    }
     final mine = await _getDoc('users/$uid/friends/$tid');
     final status = mine?['status'];
     if (status == 'friend') throw CloudException('你們已經是好友了');
@@ -584,7 +616,13 @@ class Cloud {
       return '對方先送了請求，你們已經成為好友';
     }
     final myNick = store.prefs.getString('cloud_nick') ?? '好友';
-    await _put('users/$tid/friends/$uid', {'status': 'incoming', 'nick': myNick});
+    try {
+      await _put('users/$tid/friends/$uid', {'status': 'incoming', 'nick': myNick});
+    } on CloudException catch (e) {
+      // 對方封鎖了你時規則會擋下，這裡不透露原因
+      if (e.message.startsWith('沒有權限')) throw CloudException('無法送出請求，請確認代碼或稍後再試');
+      rethrow;
+    }
     await _put('users/$uid/friends/$tid', {'status': 'outgoing', 'nick': '${target['nick'] ?? '好友'}'});
     return '已送出請求給「${target['nick'] ?? '對方'}」，等對方接受';
   }
@@ -598,6 +636,9 @@ class Cloud {
   // 拒絕、取消請求、刪除好友都是這個：兩邊的紀錄一起刪
   Future<void> removeFriend(String fid) async {
     final uid = await _uid();
+    try {
+      await _deleteChat(fid); // 聊天紀錄一起刪（還沒有聊天的話什麼都不會發生）
+    } catch (_) {}
     await _delete('users/$uid/friends/$fid');
     try {
       await _delete('users/$fid/friends/$uid');
@@ -629,5 +670,67 @@ class Cloud {
     final today = dayKey(DateTime.now());
     final rows = await _list('users/$uid/cheers');
     return rows.where((r) => r.$2['date'] == today).length;
+  }
+
+  // ── 聊天（一對一純文字）────────────────────────────
+  String get myUid => store.prefs.getString('cloud_uid') ?? '';
+
+  String _chatId(String a, String b) => ([a, b]..sort()).join('_');
+
+  // 最新的 60 則，新的在前面
+  Future<List<ChatMsg>> loadMessages(String friendUid) async {
+    final uid = await _uid();
+    final rows = await _list(
+      'chats/${_chatId(uid, friendUid)}/messages',
+      extra: 'pageSize=60&orderBy=ts%20desc',
+    );
+    return [
+      for (final r in rows)
+        ChatMsg(
+          id: r.$1,
+          from: '${r.$2['from'] ?? ''}',
+          text: '${r.$2['text'] ?? ''}',
+          ts: r.$2['ts'] is int ? r.$2['ts'] as int : 0,
+        ),
+    ];
+  }
+
+  Future<void> sendMessage(String friendUid, String text) async {
+    final uid = await _uid();
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final id = '${ts.toString().padLeft(13, '0')}_$uid'; // 依時間排序
+    try {
+      await _put('chats/${_chatId(uid, friendUid)}/messages/$id', {'from': uid, 'text': text, 'ts': ts});
+    } on CloudException catch (e) {
+      if (e.message.startsWith('沒有權限')) throw CloudException('傳送失敗：你們可能已經不是好友了');
+      rethrow;
+    }
+  }
+
+  Future<void> _deleteChat(String friendUid) async {
+    final uid = await _uid();
+    final base = 'chats/${_chatId(uid, friendUid)}/messages';
+    for (final r in await _list(base)) {
+      await _delete('$base/${r.$1}');
+    }
+  }
+
+  // ── 封鎖 ─────────────────────────────────────────
+  // 封鎖 = 移除好友 + 刪聊天 + 記入封鎖名單；對方之後送不出好友請求（規則擋下）
+  Future<void> blockUser(String fid, String nick) async {
+    final uid = await _uid();
+    await removeFriend(fid);
+    await _put('users/$uid/blocks/$fid', {'nick': nick});
+  }
+
+  Future<void> unblock(String fid) async {
+    final uid = await _uid();
+    await _delete('users/$uid/blocks/$fid');
+  }
+
+  Future<List<(String, String)>> listBlocks() async {
+    final uid = await _uid();
+    final rows = await _list('users/$uid/blocks');
+    return [for (final r in rows) (r.$1, '${r.$2['nick'] ?? '使用者'}')];
   }
 }
