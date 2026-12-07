@@ -236,11 +236,20 @@ class Cloud {
       await _saveSession('${u['idToken']}', '${u['refreshToken']}',
           '${u['localId'] ?? store.prefs.getString('cloud_uid')}', u['expiresIn'],
           email: e);
+      await store.prefs.remove('cloud_verified_uid');
+      await _trySendVerification();
       return;
     }
     final b = await _auth('signUp', {'email': e, 'password': password, 'returnSecureToken': true});
     await _saveSession('${b['idToken']}', '${b['refreshToken']}', '${b['localId']}', b['expiresIn'], email: e);
     await _resetAccountState();
+    await _trySendVerification();
+  }
+
+  Future<void> _trySendVerification() async {
+    try {
+      await sendVerification();
+    } catch (_) {} // 寄信失敗不擋註冊，之後可在好友頁按「重新寄送」
   }
 
   Future<void> signIn(String mail, String password) async {
@@ -248,6 +257,39 @@ class Cloud {
     final b = await _auth('signInWithPassword', {'email': e, 'password': password, 'returnSecureToken': true});
     await _saveSession('${b['idToken']}', '${b['refreshToken']}', '${b['localId']}', b['expiresIn'], email: e);
     await _resetAccountState();
+  }
+
+  // ── Email 驗證 ───────────────────────────────────
+  // 伺服器上這個帳號的 Email 驗證了沒（匿名帳號沒有 Email，視為不需要）
+  Future<bool> isVerified() async {
+    if (email == null) return true;
+    final t = await _token();
+    final b = await _auth('lookup', {'idToken': t});
+    final users = b['users'];
+    if (users is List && users.isNotEmpty && users.first is Map) {
+      return (users.first as Map)['emailVerified'] == true;
+    }
+    return false;
+  }
+
+  // 好友功能的門檻：Email 帳號必須已驗證。驗證通過後換一張新的登入憑證
+  // （Firestore 規則看的是憑證裡的 email_verified，舊憑證要換掉才會是 true）
+  Future<bool> ensureVerified() async {
+    if (email == null) return true;
+    final p = store.prefs;
+    final uid = p.getString('cloud_uid');
+    if (uid != null && p.getString('cloud_verified_uid') == uid) return true;
+    if (!await isVerified()) return false;
+    await p.remove('cloud_id');
+    await p.remove('cloud_exp');
+    await _token();
+    await p.setString('cloud_verified_uid', uid ?? '');
+    return true;
+  }
+
+  Future<void> sendVerification() async {
+    final t = await _token();
+    await _auth('sendOobCode', {'requestType': 'VERIFY_EMAIL', 'idToken': t});
   }
 
   // 忘記密碼：Firebase 寄出重設連結。Email 不存在時也回報成功，避免被拿來探測誰有註冊
@@ -298,20 +340,23 @@ class Cloud {
       await signIn(mail, password);
     }
     final uid = await _uid();
-    final me = await _getDoc('users/$uid');
-    for (final r in await _list('users/$uid/friends')) {
-      await removeFriend(r.$1);
+    // 還沒驗證 Email 的帳號不可能有雲端資料（規則擋住），直接刪登入帳號就好
+    if (await isVerified()) {
+      final me = await _getDoc('users/$uid');
+      for (final r in await _list('users/$uid/friends')) {
+        await removeFriend(r.$1);
+      }
+      for (final r in await _list('users/$uid/cheers')) {
+        await _delete('users/$uid/cheers/${r.$1}');
+      }
+      final code = me?['friendCode'];
+      if (code is String && code.isNotEmpty) {
+        try {
+          await _delete('friendCodes/$code');
+        } catch (_) {}
+      }
+      if (me != null) await _delete('users/$uid');
     }
-    for (final r in await _list('users/$uid/cheers')) {
-      await _delete('users/$uid/cheers/${r.$1}');
-    }
-    final code = me?['friendCode'];
-    if (code is String && code.isNotEmpty) {
-      try {
-        await _delete('friendCodes/$code');
-      } catch (_) {}
-    }
-    if (me != null) await _delete('users/$uid');
     final t = await _token();
     final (c, b) = await _http(
       'POST',
