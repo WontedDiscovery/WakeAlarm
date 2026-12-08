@@ -22,6 +22,7 @@ class AppThemePreset {
     this.headerEnd,
     this.art,
     this.artFile,
+    this.scene = false,
   });
 
   final String id;
@@ -32,6 +33,7 @@ class AppThemePreset {
   final Color? headerEnd; // 圖片主題標題列漸層的終點色
   final String? art; // 背景圖（asset 路徑）
   final String? artFile; // 自訂背景圖（相簿選的，存在 App 資料夾的檔案路徑）
+  final bool scene; // 用程式畫的場景主題（夜空、森林、小屋），不需要圖片檔
 }
 
 const _kTalismanArt = 'assets/talisman_bg.jpg';
@@ -54,12 +56,54 @@ const kThemePresets = <AppThemePreset>[
     headerEnd: Color(0xFF2E3A6B), // 衣襬：深藍
     art: _kTalismanArt,
   ),
+  AppThemePreset(
+    id: 'cabin',
+    name: '森夜小屋',
+    seed: _kRed,
+    accent: _kGold,
+    scene: true,
+  ),
 ];
 
 // ── 配色 ────────────────────────────────────────────────────
 
 // 用 fromSeed 產生完整的 Material 3 配色，再換上次要色與第三色
+const _kRed = Color(0xFFC62828);
+const _kCream = Color(0xFFF3E6C8);
+const _kGold = Color(0xFFE0B04A);
+const _kInk = Color(0xFF2A2A22);
+
+// 場景主題：深綠夜色 + 紅色重點 + 米色文字（不管系統深淺色，都是同一套）
+ColorScheme _sceneScheme() => ColorScheme.fromSeed(seedColor: _kRed, brightness: Brightness.dark).copyWith(
+      surface: const Color(0xFF14382F),
+      onSurface: _kCream,
+      primary: const Color(0xFFD33A35),
+      onPrimary: Colors.white,
+      primaryContainer: const Color(0xFF8E1B1B),
+      onPrimaryContainer: _kCream,
+      secondary: _kGold,
+      onSecondary: _kInk,
+      tertiary: _kCream,
+      onTertiary: _kInk,
+    );
+
+// 場景主題裡的卡片：米色底、深色字、紅色開關（卡片裡的內容用這組配色）
+ThemeData _sceneCardTheme(String? fontFamily, List<String>? fontFamilyFallback) => ThemeData(
+      useMaterial3: true,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
+      colorScheme: ColorScheme.fromSeed(seedColor: _kRed, brightness: Brightness.light).copyWith(
+        surface: _kCream,
+        onSurface: _kInk,
+        primary: _kRed,
+        onPrimary: Colors.white,
+        secondary: const Color(0xFF8E6B1F),
+        onSecondary: Colors.white,
+      ),
+    );
+
 ColorScheme schemeFor(AppThemePreset p, Brightness b) {
+  if (p.scene) return _sceneScheme();
   final base = ColorScheme.fromSeed(seedColor: p.seed, brightness: b);
   final s = p.accent;
   final t = p.accent2;
@@ -110,7 +154,13 @@ ThemeData buildTheme(AppThemePreset p, Brightness b, {String? fontFamily, List<S
         art: p.art,
         artFile: p.artFile,
         overlayAlpha: b == Brightness.dark ? 185 : 150,
-        header: isArt
+        header: p.scene
+            ? const LinearGradient(
+                colors: [Color(0xFF0D2B25), Color(0xFF14382F)],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              )
+            : isArt
             ? LinearGradient(
                 colors: [scheme.primary, p.headerEnd ?? scheme.primaryContainer],
                 begin: Alignment.topLeft,
@@ -119,6 +169,8 @@ ThemeData buildTheme(AppThemePreset p, Brightness b, {String? fontFamily, List<S
             : null,
         accent: isArt ? p.accent2 : null,
         onAccent: const Color(0xFF1A1F3A),
+        scene: p.scene,
+        cardTheme: p.scene ? _sceneCardTheme(fontFamily, fontFamilyFallback) : null,
       ),
     ],
   );
@@ -134,6 +186,8 @@ class AppDecor extends ThemeExtension<AppDecor> {
     this.header,
     this.accent,
     this.onAccent,
+    this.scene = false,
+    this.cardTheme,
   });
 
   final String? art;
@@ -142,6 +196,8 @@ class AppDecor extends ThemeExtension<AppDecor> {
   final Gradient? header;
   final Color? accent;
   final Color? onAccent;
+  final bool scene; // 場景主題：背景由程式畫出
+  final ThemeData? cardTheme; // 卡片內容用的配色（場景主題的米色卡片）
 
   // 是否為「紫霄符影」（分享卡片會多一個符字裝飾）
   bool get talisman => art == _kTalismanArt;
@@ -154,6 +210,8 @@ class AppDecor extends ThemeExtension<AppDecor> {
     Gradient? header,
     Color? accent,
     Color? onAccent,
+    bool? scene,
+    ThemeData? cardTheme,
   }) {
     return AppDecor(
       art: art ?? this.art,
@@ -162,6 +220,8 @@ class AppDecor extends ThemeExtension<AppDecor> {
       header: header ?? this.header,
       accent: accent ?? this.accent,
       onAccent: onAccent ?? this.onAccent,
+      scene: scene ?? this.scene,
+      cardTheme: cardTheme ?? this.cardTheme,
     );
   }
 
@@ -187,6 +247,7 @@ Widget? appBarHeader(BuildContext context) {
 // 卡片：圖片主題用半透明，讓背景圖透出來
 Color? cardColorOf(BuildContext context) {
   final d = decorOf(context);
+  if (d.cardTheme != null) return d.cardTheme!.colorScheme.surface; // 場景主題：米色卡片
   if (d.art == null && d.artFile == null) return null;
   return Theme.of(context).colorScheme.surface.withAlpha(215);
 }
@@ -211,6 +272,15 @@ class ThemedBackdrop extends StatelessWidget {
     final decor = decorOf(context);
     final art = decor.art;
     final file = decor.artFile;
+    if (decor.scene) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(child: CustomPaint(painter: _ForestScenePainter(pageBottomInset(context)))),
+          child,
+        ],
+      );
+    }
     if (art == null && file == null) return child;
     final Widget image = file != null
         ? Image.file(
@@ -230,6 +300,121 @@ class ThemedBackdrop extends StatelessWidget {
       ],
     );
   }
+}
+
+// 「森夜小屋」的背景：夜空、星星、月牙、松樹和紅屋頂的小屋，全部用程式畫出來
+class _ForestScenePainter extends CustomPainter {
+  const _ForestScenePainter(this.bottomInset);
+  final double bottomInset; // 底部要留給懸浮導覽列的空間
+
+  static const _stars = <(double, double, double)>[
+    (0.10, 0.05, 1.2), (0.25, 0.09, 0.9), (0.40, 0.04, 1.4), (0.55, 0.11, 1.0),
+    (0.68, 0.06, 0.8), (0.92, 0.19, 1.1), (0.05, 0.20, 1.0), (0.33, 0.23, 0.8),
+    (0.60, 0.28, 1.0), (0.78, 0.31, 0.9), (0.15, 0.38, 0.8), (0.93, 0.44, 1.0),
+  ];
+
+  void _tree(Canvas canvas, Offset base, double ht, Color color) {
+    final paint = Paint()..color = color;
+    canvas.drawRect(
+      Rect.fromCenter(center: Offset(base.dx, base.dy - ht * 0.05), width: ht * 0.09, height: ht * 0.12),
+      Paint()..color = const Color(0xFF4E2F22),
+    );
+    for (var i = 0; i < 3; i++) {
+      final top = base.dy - ht + i * ht * 0.25;
+      final bottom = top + ht * 0.4;
+      final half = ht * (0.16 + i * 0.07);
+      canvas.drawPath(
+        Path()
+          ..moveTo(base.dx, top)
+          ..lineTo(base.dx + half, bottom)
+          ..lineTo(base.dx - half, bottom)
+          ..close(),
+        paint,
+      );
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final rect = Offset.zero & size;
+
+    // 夜空
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0D2B25), Color(0xFF14382F), Color(0xFF1B4638)],
+        ).createShader(rect),
+    );
+
+    // 星星
+    final star = Paint()..color = const Color(0x99FFF8E1);
+    for (final s in _stars) {
+      canvas.drawCircle(Offset(w * s.$1, h * s.$2), s.$3, star);
+    }
+
+    // 月牙
+    final moonCenter = Offset(w * 0.82, h * 0.09);
+    final r = w * 0.065;
+    canvas.drawPath(
+      Path.combine(
+        PathOperation.difference,
+        Path()..addOval(Rect.fromCircle(center: moonCenter, radius: r)),
+        Path()..addOval(Rect.fromCircle(center: moonCenter.translate(r * 0.55, -r * 0.2), radius: r * 0.9)),
+      ),
+      Paint()..color = const Color(0xFFF2DFA8),
+    );
+
+    // 地面與樹、小屋
+    final baseY = h - bottomInset - h * 0.02;
+    canvas.drawOval(
+      Rect.fromLTWH(-w * 0.2, baseY - h * 0.025, w * 1.4, h * 0.12),
+      Paint()..color = const Color(0xFF123327),
+    );
+    const dark = Color(0xFF1F5B46);
+    const light = Color(0xFF2E7D5B);
+    _tree(canvas, Offset(w * 0.07, baseY), h * 0.17, dark);
+    _tree(canvas, Offset(w * 0.87, baseY), h * 0.19, dark);
+    _tree(canvas, Offset(w * 0.30, baseY), h * 0.09, light);
+    _tree(canvas, Offset(w * 0.72, baseY), h * 0.10, light);
+
+    final cx = w * 0.5;
+    final bw = w * 0.17;
+    final bh = bw * 0.7;
+    final bodyTop = baseY - bh;
+    canvas.drawRect(Rect.fromLTWH(cx - bw / 2, bodyTop, bw, bh), Paint()..color = _kCream);
+    canvas.drawPath(
+      Path()
+        ..moveTo(cx - bw * 0.62, bodyTop)
+        ..lineTo(cx, bodyTop - bh * 0.6)
+        ..lineTo(cx + bw * 0.62, bodyTop)
+        ..close(),
+      Paint()..color = _kRed,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(cx - bw * 0.11, baseY - bh * 0.55, bw * 0.22, bh * 0.55),
+      Paint()..color = const Color(0xFF6D3B2A),
+    );
+    final glass = Paint()..color = _kGold;
+    final frame = Paint()
+      ..color = const Color(0xFF8E6B1F)
+      ..strokeWidth = 1;
+    for (final dx in [-0.3, 0.3]) {
+      final win = Rect.fromCenter(center: Offset(cx + bw * dx, bodyTop + bh * 0.33), width: bw * 0.18, height: bw * 0.18);
+      canvas.drawRect(win, glass);
+      canvas.drawLine(win.centerLeft, win.centerRight, frame);
+      canvas.drawLine(win.topCenter, win.bottomCenter, frame);
+    }
+    _tree(canvas, Offset(w * 0.17, baseY + h * 0.005), h * 0.12, light);
+    _tree(canvas, Offset(w * 0.95, baseY + h * 0.005), h * 0.12, light);
+  }
+
+  @override
+  bool shouldRepaint(_ForestScenePainter old) => old.bottomInset != bottomInset;
 }
 
 // 主題列表裡的縮圖（自訂背景用）
