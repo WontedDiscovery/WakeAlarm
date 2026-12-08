@@ -28,6 +28,15 @@ jobs:
               exit 1
             fi
           done
+          # 字體：pubspec 宣告了 MiSans，兩個字型檔就一定要在，不然建置會中途失敗
+          if grep -q "family: MiSans" pubspec.yaml; then
+            for f in assets/fonts/MiSans-Regular.ttf assets/fonts/MiSans-Bold.ttf; do
+              if [ ! -f "$f" ]; then
+                echo "::error::缺少 $f。請先把 MiSans 字型檔上傳到 assets/fonts/（檔名要完全一樣）"
+                exit 1
+              fi
+            done
+          fi
 
       - name: 選擇 Xcode 26（AlarmKit 需要 iOS 26 SDK）
         run: |
@@ -227,7 +236,11 @@ jobs:
           set -o pipefail
           flutter build ios --release --no-codesign -v 2>&1 | tee build.log || {
             echo "::group::真正的錯誤訊息"
-            grep -nE "error:|Error \(Xcode\)|Signing for|requires a development team|BUILD FAILED" build.log | head -60
+            grep -nE "error:|Error \(Xcode\)|Signing for|requires a development team" build.log | head -40
+            echo "---- The following build commands failed ----"
+            grep -n -A12 "The following build commands failed" build.log | head -60
+            echo "---- 最後 100 行 ----"
+            tail -n 100 build.log
             echo "::endgroup::"
             exit 1
           }
