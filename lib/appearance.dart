@@ -130,16 +130,39 @@ class AppearanceSection extends StatelessWidget {
               const SizedBox(width: 12),
             ],
           ),
-          for (final o in kFontOptions)
-            ListTile(
-              dense: true,
-              title: Text(
-                o.label,
-                style: TextStyle(fontFamily: o.family, fontFamilyFallback: o.family == null ? null : kFontFallback),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: '字體',
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               ),
-              trailing: o.id == look.fontId ? const Icon(Icons.check_circle) : null,
-              onTap: () => setFont(store, o.id),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: look.fontId,
+                  items: [
+                    for (final o in kFontOptions)
+                      DropdownMenuItem<String>(
+                        value: o.id,
+                        child: Text(
+                          o.label,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: o.family,
+                            fontFamilyFallback: o.family == null ? null : kFontFallback,
+                          ),
+                        ),
+                      ),
+                  ],
+                  onChanged: (id) {
+                    if (id != null) setFont(store, id);
+                  },
+                ),
+              ),
             ),
+          ),
           ListTile(
             dense: true,
             leading: const Icon(Icons.restart_alt),
