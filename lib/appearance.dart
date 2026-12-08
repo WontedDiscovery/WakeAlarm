@@ -15,6 +15,7 @@ class FontOption {
 // 所以每個選項的名稱都用它自己的字體顯示，看起來跟預設一樣就代表這支手機沒有。
 const kFontOptions = [
   FontOption('default', '系統預設', null),
+  FontOption('misans', 'MiSans（小米）', 'MiSans'), // 字型檔放在 assets/fonts/，見 pubspec.yaml
   FontOption('heiti', '黑體', 'Heiti TC'),
   FontOption('songti', '宋體', 'Songti TC'),
   FontOption('kaiti', '楷體', 'Kaiti TC'),
