@@ -4,6 +4,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'themes.dart' show decorOf;
+
 /// 是否使用 iOS 26 的玻璃介面（只有 iOS 26 以上才開啟，其他系統維持原本的樣子）
 final bool kLiquidGlass = _isIOS26OrLater();
 
@@ -178,13 +180,15 @@ class AdaptiveCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!kLiquidGlass) {
-      return Card(color: color, shape: shape, margin: margin, child: child);
-    }
-    return GlassPanel(
-      tint: color,
-      margin: margin ?? const EdgeInsets.all(4),
-      child: child,
-    );
+    final card = kLiquidGlass
+        ? GlassPanel(
+            tint: color,
+            margin: margin ?? const EdgeInsets.all(4),
+            child: child,
+          )
+        : Card(color: color, shape: shape, margin: margin, child: child);
+    // 場景主題（森夜小屋）：卡片是米色底，裡面的文字、開關要換成深色那一組配色
+    final cardTheme = decorOf(context).cardTheme;
+    return cardTheme == null ? card : Theme(data: cardTheme, child: card);
   }
 }
