@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'core.dart';
@@ -132,34 +133,17 @@ class AppearanceSection extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: InputDecorator(
-              decoration: const InputDecoration(
-                labelText: '字體',
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: look.fontId,
-                  items: [
-                    for (final o in kFontOptions)
-                      DropdownMenuItem<String>(
-                        value: o.id,
-                        child: Text(
-                          o.label,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: o.family,
-                            fontFamilyFallback: o.family == null ? null : kFontFallback,
-                          ),
-                        ),
-                      ),
-                  ],
-                  onChanged: (id) {
-                    if (id != null) setFont(store, id);
-                  },
+            child: InkWell(
+              borderRadius: BorderRadius.circular(4),
+              onTap: () => _pickFont(context, store, look.fontId),
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: '字體',
+                  border: OutlineInputBorder(),
+                  suffixIcon: Icon(CupertinoIcons.chevron_up_chevron_down, size: 18),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                 ),
+                child: Text(look.font.label, overflow: TextOverflow.ellipsis),
               ),
             ),
           ),
@@ -180,4 +164,54 @@ class AppearanceSection extends StatelessWidget {
       ),
     );
   }
+}
+
+// iOS 風格的滾輪選單：從底部滑出，取消／完成
+Future<void> _pickFont(BuildContext context, Store store, String current) async {
+  var selected = kFontOptions.indexWhere((o) => o.id == current);
+  if (selected < 0) selected = 0;
+  final ctrl = FixedExtentScrollController(initialItem: selected);
+  final ok = await showCupertinoModalPopup<bool>(
+    context: context,
+    builder: (ctx) => Container(
+      height: 300,
+      color: CupertinoColors.systemBackground.resolveFrom(ctx),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                CupertinoButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                CupertinoButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('完成')),
+              ],
+            ),
+            Expanded(
+              child: CupertinoPicker(
+                scrollController: ctrl,
+                itemExtent: 40,
+                onSelectedItemChanged: (i) => selected = i,
+                children: [
+                  for (final o in kFontOptions)
+                    Center(
+                      child: Text(
+                        o.label,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: o.family,
+                          fontFamilyFallback: o.family == null ? null : kFontFallback,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  ctrl.dispose();
+  if (ok == true) await setFont(store, kFontOptions[selected].id);
 }
