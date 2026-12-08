@@ -411,7 +411,7 @@ class _FriendsPageState extends State<FriendsPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('封鎖「$nick」？'),
-        content: const Text('會把對方從好友移除、刪除聊天紀錄，對方也不能再送好友請求給你。可在好友設定的「封鎖名單」解除。'),
+        content: const Text('會把對方從好友移除，對方也不能再送好友請求給你。可在好友設定的「封鎖名單」解除。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('封鎖')),
