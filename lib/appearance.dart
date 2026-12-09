@@ -1,5 +1,8 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'core.dart';
 
@@ -133,18 +136,33 @@ class AppearanceSection extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => _pickFont(context, store, look.fontId),
-              child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: '字體',
-                  border: OutlineInputBorder(),
-                  suffixIcon: Icon(CupertinoIcons.chevron_up_chevron_down, size: 18),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            child: Stack(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(4),
+                  // 非 iOS 才用滾輪；iOS 上由蓋在上面的原生 UIMenu 按鈕接手點擊
+                  onTap: defaultTargetPlatform == TargetPlatform.iOS
+                      ? null
+                      : () => _pickFont(context, store, look.fontId),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: '字體',
+                      border: OutlineInputBorder(),
+                      suffixIcon: Icon(CupertinoIcons.chevron_up_chevron_down, size: 18),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                    ),
+                    child: Text(look.font.label, overflow: TextOverflow.ellipsis),
+                  ),
                 ),
-                child: Text(look.font.label, overflow: TextOverflow.ellipsis),
-              ),
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  Positioned.fill(
+                    child: _NativeFontMenu(
+                      store: store,
+                      fontId: look.fontId,
+                      dark: Theme.of(context).brightness == Brightness.dark,
+                    ),
+                  ),
+              ],
             ),
           ),
           ListTile(
@@ -214,4 +232,59 @@ Future<void> _pickFont(BuildContext context, Store store, String current) async 
   );
   ctrl.dispose();
   if (ok == true) await setFont(store, kFontOptions[selected].id);
+}
+
+// iOS 原生的 UIMenu：一顆透明的原生按鈕蓋在欄位上，點下去彈出系統選單（見 ios_native/WakeAlarmBridge.swift）
+class _NativeFontMenu extends StatefulWidget {
+  const _NativeFontMenu({required this.store, required this.fontId, required this.dark});
+  final Store store;
+  final String fontId;
+  final bool dark;
+
+  @override
+  State<_NativeFontMenu> createState() => _NativeFontMenuState();
+}
+
+class _NativeFontMenuState extends State<_NativeFontMenu> {
+  MethodChannel? _channel;
+
+  Map<String, Object?> _args() => {
+        'title': '字體',
+        'selected': widget.fontId,
+        'dark': widget.dark,
+        'options': [
+          for (final o in kFontOptions) {'id': o.id, 'label': o.label},
+        ],
+      };
+
+  @override
+  void didUpdateWidget(_NativeFontMenu old) {
+    super.didUpdateWidget(old);
+    if (old.fontId != widget.fontId || old.dark != widget.dark) {
+      _channel?.invokeMethod<void>('update', _args()); // 讓選單上的勾勾跟著換
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: 'wake_alarm/menu',
+      creationParams: _args(),
+      creationParamsCodec: const StandardMessageCodec(),
+      // 垂直拖曳交還給 Flutter，這樣手指從欄位上開始滑也能捲動頁面
+      gestureRecognizers: {
+        Factory<VerticalDragGestureRecognizer>(() => VerticalDragGestureRecognizer()),
+      },
+      onPlatformViewCreated: (id) {
+        final ch = MethodChannel('wake_alarm/menu_$id');
+        ch.setMethodCallHandler((call) async {
+          if (call.method == 'selected' && call.arguments is String) {
+            await setFont(widget.store, call.arguments as String);
+          }
+          return null;
+        });
+        _channel = ch;
+      },
+    );
+  }
 }
