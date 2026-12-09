@@ -22,7 +22,7 @@ const _avatarColors = [
 
 Widget _avatarView(String emoji, int bg, {double radius = 20}) => CircleAvatar(
       radius: radius,
-      backgroundColor: _avatarColors[bg.clamp(0, _avatarColors.length - 1)],
+      backgroundColor: _avatarColors[bg.clamp(0, _avatarColors.length - 1).toInt()],
       child: Text(emoji, style: TextStyle(fontSize: radius)),
     );
 
@@ -239,7 +239,7 @@ class _FriendsPageState extends State<FriendsPage> {
     final me = _me;
     if (me == null) return;
     var emoji = me.avatar;
-    var bg = me.avatarBg.clamp(0, _avatarColors.length - 1);
+    var bg = me.avatarBg.clamp(0, _avatarColors.length - 1).toInt();
     final save = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
