@@ -362,7 +362,7 @@ class _ForestScenePainter extends CustomPainter {
     final r = w * 0.065;
     canvas.drawPath(
       Path.combine(
-        PathOperation.difference,
+        ui.PathOperation.difference,
         Path()..addOval(Rect.fromCircle(center: moonCenter, radius: r)),
         Path()..addOval(Rect.fromCircle(center: moonCenter.translate(r * 0.55, -r * 0.2), radius: r * 0.9)),
       ),
