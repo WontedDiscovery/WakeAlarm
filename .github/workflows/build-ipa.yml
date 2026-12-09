@@ -236,7 +236,7 @@ jobs:
           set -o pipefail
           flutter build ios --release --no-codesign -v 2>&1 | tee build.log || {
             echo "::group::真正的錯誤訊息"
-            grep -nE "error:|Error \(Xcode\)|Signing for|requires a development team" build.log | head -40
+            grep -nE "Error:|error:|\.dart:[0-9]+:[0-9]+|\.swift:[0-9]+:[0-9]+|Error \(Xcode\)" build.log | grep -v "warning:" | head -40
             echo "---- The following build commands failed ----"
             grep -n -A12 "The following build commands failed" build.log | head -60
             echo "---- 最後 100 行 ----"
