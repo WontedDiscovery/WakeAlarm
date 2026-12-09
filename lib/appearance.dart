@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -271,10 +270,6 @@ class _NativeFontMenuState extends State<_NativeFontMenu> {
       viewType: 'wake_alarm/menu',
       creationParams: _args(),
       creationParamsCodec: const StandardMessageCodec(),
-      // 垂直拖曳交還給 Flutter，這樣手指從欄位上開始滑也能捲動頁面
-      gestureRecognizers: {
-        Factory<VerticalDragGestureRecognizer>(() => VerticalDragGestureRecognizer()),
-      },
       onPlatformViewCreated: (id) {
         final ch = MethodChannel('wake_alarm/menu_$id');
         ch.setMethodCallHandler((call) async {
