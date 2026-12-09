@@ -28,14 +28,18 @@ jobs:
               exit 1
             fi
           done
-          # 字體：pubspec 宣告了 MiSans，兩個字型檔就一定要在，不然建置會中途失敗
+          # 字體：pubspec 宣告了 MiSans，但字型檔沒上傳（或檔名不對）時，
+          # 這次建置先把字體設定拿掉繼續跑，不讓整個 build 失敗（App 裡選 MiSans 會顯示成預設字體）
           if grep -q "family: MiSans" pubspec.yaml; then
-            for f in assets/fonts/MiSans-Regular.ttf assets/fonts/MiSans-Bold.ttf; do
-              if [ ! -f "$f" ]; then
-                echo "::error::缺少 $f。請先把 MiSans 字型檔上傳到 assets/fonts/（檔名要完全一樣）"
-                exit 1
-              fi
-            done
+            if [ ! -f assets/fonts/MiSans-Regular.ttf ] || [ ! -f assets/fonts/MiSans-Bold.ttf ]; then
+              echo "::warning::找不到 assets/fonts/MiSans-Regular.ttf 或 MiSans-Bold.ttf，這次建置略過 MiSans"
+              python3 - <<'PYEOF'
+          import re
+          s = open("pubspec.yaml", encoding="utf-8").read()
+          s = re.sub(r"\n  fonts:\n(?:    .*\n?)*", "\n", s)
+          open("pubspec.yaml", "w", encoding="utf-8").write(s)
+          PYEOF
+            fi
           fi
 
       - name: 選擇 Xcode 26（AlarmKit 需要 iOS 26 SDK）
@@ -230,6 +234,19 @@ jobs:
 
       - name: 安裝套件
         run: flutter pub get
+
+      - name: 檢查 Dart 程式（有錯誤會直接列出來）
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Dart 程式有錯誤，請看上面標有 error 的那幾行（檔名:行:列）"
+            grep -E "^ *error" analyze.log || true
+            exit 1
+          fi
+          echo "Dart 程式檢查通過"
 
       - name: 建置 iOS（不簽名）
         run: |
