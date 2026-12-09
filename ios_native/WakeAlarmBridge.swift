@@ -56,6 +56,11 @@ final class WakeAlarmBridge {
             GlassTabBarFactory(messenger: registrar.messenger()),
             withId: "wake_alarm/glass_tabbar"
         )
+        // 原生下拉選單平台視圖（UIMenu）
+        registrar.register(
+            NativeMenuFactory(messenger: registrar.messenger()),
+            withId: "wake_alarm/menu"
+        )
         let channel = FlutterMethodChannel(
             name: "wake_alarm/alarmkit",
             binaryMessenger: registrar.messenger()
@@ -316,5 +321,74 @@ final class GlassTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
             blue: CGFloat(argb & 0xFF) / 255,
             alpha: 1
         )
+    }
+}
+
+// MARK: - 原生下拉選單（UIMenu 平台視圖）
+// Flutter 端用 UiKitView（viewType: wake_alarm/menu）在欄位上蓋一顆透明的 UIButton，
+// 點下去會彈出系統的 UIMenu（iOS 26 會自動套用液態玻璃）。選項和勾選狀態由 Flutter 傳進來。
+
+final class NativeMenuFactory: NSObject, FlutterPlatformViewFactory {
+    private let messenger: FlutterBinaryMessenger
+
+    init(messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
+        super.init()
+    }
+
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+        return FlutterStandardMessageCodec.sharedInstance()
+    }
+
+    func create(
+        withFrame frame: CGRect,
+        viewIdentifier viewId: Int64,
+        arguments args: Any?
+    ) -> FlutterPlatformView {
+        return NativeMenuView(frame: frame, viewId: viewId, messenger: messenger, args: args as? [String: Any])
+    }
+}
+
+final class NativeMenuView: NSObject, FlutterPlatformView {
+    private let button = UIButton(type: .custom)
+    private let channel: FlutterMethodChannel
+
+    init(frame: CGRect, viewId: Int64, messenger: FlutterBinaryMessenger, args: [String: Any]?) {
+        // 每個選單用自己的頻道（名稱帶 viewId），同一頁放多個也不會混在一起
+        channel = FlutterMethodChannel(name: "wake_alarm/menu_\(viewId)", binaryMessenger: messenger)
+        super.init()
+        button.frame = frame
+        button.backgroundColor = .clear
+        button.showsMenuAsPrimaryAction = true
+        apply(args)
+
+        channel.setMethodCallHandler { [weak self] call, result in
+            if call.method == "update" {
+                self?.apply(call.arguments as? [String: Any])
+                result(nil)
+            } else {
+                result(FlutterMethodNotImplemented)
+            }
+        }
+    }
+
+    func view() -> UIView {
+        return button
+    }
+
+    private func apply(_ args: [String: Any]?) {
+        guard let args = args else { return }
+        if let dark = args["dark"] as? Bool {
+            button.overrideUserInterfaceStyle = dark ? .dark : .light
+        }
+        let selected = args["selected"] as? String
+        let options = (args["options"] as? [[String: Any]]) ?? []
+        let actions: [UIAction] = options.compactMap { option in
+            guard let id = option["id"] as? String, let label = option["label"] as? String else { return nil }
+            return UIAction(title: label, state: id == selected ? .on : .off) { [weak self] _ in
+                self?.channel.invokeMethod("selected", arguments: id)
+            }
+        }
+        button.menu = UIMenu(title: (args["title"] as? String) ?? "", children: actions)
     }
 }
