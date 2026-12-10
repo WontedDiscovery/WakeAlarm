@@ -29,11 +29,12 @@ Future<void> main() async {
       valueListenable: appThemeChoice,
       builder: (context, choice, _) {
         final family = look.font.family;
-        final fallback = family == null ? null : kFontFallback;
+        final web = look.font.googleFamily;
+        final fallback = (family == null && web == null) ? null : kFontFallback;
         return MaterialApp(
           title: '醒動鬧鐘',
-          theme: buildTheme(choice.preset, Brightness.light, fontFamily: family, fontFamilyFallback: fallback),
-          darkTheme: buildTheme(choice.preset, Brightness.dark, fontFamily: family, fontFamilyFallback: fallback),
+          theme: buildTheme(choice.preset, Brightness.light, fontFamily: family, fontFamilyFallback: fallback, googleFont: web),
+          darkTheme: buildTheme(choice.preset, Brightness.dark, fontFamily: family, fontFamilyFallback: fallback, googleFont: web),
           themeMode: choice.mode,
           // 文字大小：在系統「文字大小」設定的基礎上再乘上自己選的倍率
           builder: (context, child) {
