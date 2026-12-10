@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -119,10 +120,29 @@ ColorScheme schemeFor(AppThemePreset p, Brightness b) {
 Color _onColor(Color c) =>
     c.computeLuminance() > 0.18 ? const Color(0xFF1A1F3A) : Colors.white;
 
-ThemeData buildTheme(AppThemePreset p, Brightness b, {String? fontFamily, List<String>? fontFamilyFallback}) {
+// 需要連網下載的字體（Google Fonts）：第一次用會下載並快取，之後離線也能用
+ThemeData _applyWebFont(ThemeData t, String? googleFont) {
+  if (googleFont == null) return t;
+  try {
+    return t.copyWith(
+      textTheme: GoogleFonts.getTextTheme(googleFont, t.textTheme),
+      primaryTextTheme: GoogleFonts.getTextTheme(googleFont, t.primaryTextTheme),
+    );
+  } catch (_) {
+    return t; // 套件裡找不到這個字體名稱：維持預設字體，不要讓 App 當掉
+  }
+}
+
+ThemeData buildTheme(
+  AppThemePreset p,
+  Brightness b, {
+  String? fontFamily,
+  List<String>? fontFamilyFallback,
+  String? googleFont,
+}) {
   final scheme = schemeFor(p, b);
   final isArt = p.art != null || p.artFile != null;
-  return ThemeData(
+  final base = ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     fontFamily: fontFamily,
@@ -170,10 +190,11 @@ ThemeData buildTheme(AppThemePreset p, Brightness b, {String? fontFamily, List<S
         accent: isArt ? p.accent2 : null,
         onAccent: const Color(0xFF1A1F3A),
         scene: p.scene,
-        cardTheme: p.scene ? _sceneCardTheme(fontFamily, fontFamilyFallback) : null,
+        cardTheme: p.scene ? _applyWebFont(_sceneCardTheme(fontFamily, fontFamilyFallback), googleFont) : null,
       ),
     ],
   );
+  return _applyWebFont(base, googleFont);
 }
 
 // ── 主題的額外裝飾（背景圖、標題列漸層、金色強調）────────────
