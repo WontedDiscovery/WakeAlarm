@@ -8,10 +8,11 @@ import 'core.dart';
 // 介面自訂：字體與文字大小。字體用 iOS 內建的，不需要另外下載或加套件。
 
 class FontOption {
-  const FontOption(this.id, this.label, this.family);
+  const FontOption(this.id, this.label, this.family, {this.googleFamily});
   final String id;
   final String label;
   final String? family; // null = 系統預設
+  final String? googleFamily; // Google Fonts 的字體名稱（第一次使用要連網下載）
 }
 
 // 內建字體的名稱在不同 iOS 版本不一定都有；沒有的話會自動退回預設字體，
@@ -19,11 +20,12 @@ class FontOption {
 const kFontOptions = [
   FontOption('default', '系統預設', null),
   FontOption('misans', 'MiSans（小米）', 'MiSans'), // 字型檔放在 assets/fonts/，見 pubspec.yaml
-  FontOption('heiti', '黑體', 'Heiti TC'),
-  FontOption('songti', '宋體', 'Songti TC'),
-  FontOption('kaiti', '楷體', 'Kaiti TC'),
-  FontOption('yuanti', '圓體', 'Yuanti TC'),
-  FontOption('hannotate', '手札體', 'Hannotate TC'),
+  // iOS 內建沒有宋體、楷體、圓體，所以中文字體改用 Google Fonts（第一次選會連網下載，之後會快取）
+  FontOption('notoserif', '思源宋體（需下載）', null, googleFamily: 'Noto Serif TC'),
+  FontOption('notosans', '思源黑體（需下載）', null, googleFamily: 'Noto Sans TC'),
+  FontOption('wenkai', '霞鶩文楷（需下載）', null, googleFamily: 'LXGW WenKai TC'),
+  FontOption('huninn', '粉圓體（需下載）', null, googleFamily: 'Huninn'),
+  FontOption('iansui', '芫荽體（需下載）', null, googleFamily: 'Iansui'),
   FontOption('georgia', 'Georgia（襯線）', 'Georgia'),
   FontOption('palatino', 'Palatino（襯線）', 'Palatino'),
   FontOption('avenir', 'Avenir Next（圓潤）', 'Avenir Next'),
@@ -173,7 +175,7 @@ class AppearanceSection extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
-              '用的是 iOS 內建字體。如果某個字體選了沒變化，代表這支手機沒有它。底部的分頁列是系統元件，不會跟著換字體。',
+              '標示「需下載」的中文字體，第一次選會連網下載（幾 MB），下載好會自動套用並記住，之後離線也能用。其他是 iOS 內建字體，選了沒變化代表這支手機沒有它。底部的分頁列是系統元件，不會跟著換字體。',
               style: text.bodySmall,
             ),
           ),
